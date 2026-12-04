@@ -16,6 +16,17 @@ def test_index(client, auth):
     assert b'href="/1/update"' in response.data
 
 
+@pytest.mark.parametrize(
+    ("query", "matches"),
+    [(" TITL ", True), ("   ", True), ("body", False), ("%", False)],
+)
+def test_search_by_title(client, query, matches):
+    response = client.get("/", query_string={"q": query})
+    assert response.status_code == 200
+    assert (b"<h1>test title</h1>" in response.data) == matches
+    assert (b"No titles match" in response.data) != matches
+
+
 @pytest.mark.parametrize("path", ("/create", "/1/update", "/1/delete"))
 def test_login_required(client, path):
     response = client.post(path)
@@ -46,7 +57,7 @@ def test_exists_required(client, auth, path):
 def test_create(client, auth, app):
     auth.login()
     assert client.get("/create").status_code == 200
-    client.post("/create", data={"title": "created", "body": ""})
+    client.post("/create", data={"title": "created", "body": "这是一段测试正文。"})
 
     with app.app_context():
         db = get_db()
@@ -57,7 +68,7 @@ def test_create(client, auth, app):
 def test_update(client, auth, app):
     auth.login()
     assert client.get("/1/update").status_code == 200
-    client.post("/1/update", data={"title": "updated", "body": ""})
+    client.post("/1/update", data={"title": "updated", "body": "这是一段测试正文。"})
 
     with app.app_context():
         db = get_db()
@@ -71,6 +82,12 @@ def test_create_update_validate(client, auth, path):
     response = client.post(path, data={"title": "", "body": ""})
     assert b"Title is required." in response.data
 
+#`parametrize` 让同一个测试分别检查新建和编辑，`assert` 检查网页有没有出现预期提示。测试会用临时数据库，你在博客里发的文章不会被改动。
+@pytest.mark.parametrize("path", ("/create", "/1/update"))
+def test_blank_body_is_rejected(client, auth, path):
+    auth.login()
+    response = client.post(path, data={"title": "正常标题", "body": "   "})
+    assert "正文不能为空" in response.get_data(as_text=True)
 
 def test_delete(client, auth, app):
     auth.login()

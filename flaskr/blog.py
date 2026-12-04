@@ -15,14 +15,21 @@ bp = Blueprint("blog", __name__)
 
 @bp.route("/")
 def index():
-    """Show all the posts, most recent first."""
-    db = get_db()
-    posts = db.execute(
+    """Show the most recent posts, optionally filtered by title."""
+    query = request.args.get("q", "").strip()
+    sql = (
         "SELECT p.id, title, body, created, author_id, username"
         " FROM post p JOIN user u ON p.author_id = u.id"
-        " ORDER BY created DESC"
-    ).fetchall()
-    return render_template("blog/index.html", posts=posts)
+    )
+    parameters = ()
+
+    if query:
+        sql += " WHERE instr(lower(p.title), lower(?)) > 0"
+        parameters = (query,)
+
+    db = get_db()
+    posts = db.execute(sql + " ORDER BY created DESC", parameters).fetchall()
+    return render_template("blog/index.html", posts=posts, query=query)
 
 
 def get_post(id, check_author=True):
@@ -62,12 +69,14 @@ def get_post(id, check_author=True):
 def create():
     """Create a new post for the current user."""
     if request.method == "POST":
-        title = request.form["title"]
-        body = request.form["body"]
+        title = request.form["title"].strip()#.strip() 会去掉首尾空格
+        body = request.form["body"].strip()
         error = None
 
         if not title:
             error = "Title is required."
+        elif not body:
+            error = "正文不能为空。"
 
         if error is not None:
             flash(error)
@@ -90,12 +99,14 @@ def update(id):
     post = get_post(id)
 
     if request.method == "POST":
-        title = request.form["title"]
-        body = request.form["body"]
+        title = request.form["title"].strip()#.strip() 会去掉首尾空格
+        body = request.form["body"].strip()
         error = None
 
         if not title:
-            error = "Title is required."
+            error = "Title is required.需要写入标题才可以进行下一步。"
+        elif not body:
+            error = "正文不能为空。"
 
         if error is not None:
             flash(error)

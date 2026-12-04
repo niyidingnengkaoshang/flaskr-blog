@@ -8,6 +8,19 @@
 {% endblock %}
 
 {% block content %}
+  <form class="post-search" method="get" action="{{ url_for('blog.index') }}" role="search">
+    <label for="q">Search by title</label>
+    <div class="post-search-controls">
+      <input type="search" id="q" name="q" value="{{ query }}">
+      <button type="submit">Search</button>
+      {% if query %}
+        <a href="{{ url_for('blog.index') }}">Clear</a>
+      {% endif %}
+    </div>
+  </form>
+{% if query %}
+  <p>找到 {{ posts|length }} 篇文章</p>
+{% endif %}
   {% for post in posts %}
     <article class="post">
       <header>
@@ -23,6 +36,10 @@
     </article>
     {% if not loop.last %}
       <hr>
+    {% endif %}
+  {% else %}
+    {% if query %}
+      <p>No titles match 没有匹配到文章 “{{ query }}”.</p>
     {% endif %}
   {% endfor %}
 {% endblock %}
