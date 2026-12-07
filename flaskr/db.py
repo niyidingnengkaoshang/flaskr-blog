@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from datetime import datetime
 
@@ -36,6 +37,12 @@ def init_db():
 
     with current_app.open_resource("schema.sql") as f:
         db.executescript(f.read().decode("utf8"))
+    create_favorite_table(db)
+
+
+def create_favorite_table(db):
+    with current_app.open_resource("favorite.sql") as f:
+        db.execute(f.read().decode("utf8"))
 
 
 @click.command("init-db")
@@ -54,3 +61,12 @@ def init_app(app):
     """
     app.teardown_appcontext(close_db)
     app.cli.add_command(init_db_command)
+
+    if os.path.isfile(app.config["DATABASE"]):
+        with app.app_context():
+            db = get_db()
+            initialized = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'post'"
+            ).fetchone()
+            if initialized:
+                create_favorite_table(db)

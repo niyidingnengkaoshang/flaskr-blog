@@ -27,7 +27,92 @@ def test_search_by_title(client, query, matches):
     assert (b"No titles match" in response.data) != matches
 
 
-@pytest.mark.parametrize("path", ("/create", "/1/update", "/1/delete"))
+def test_pagination_preserves_filters(client, auth, app):
+    with app.app_context():
+        db = get_db()
+        db.executemany(
+            "INSERT INTO post (title, body, author_id, created) VALUES (?, ?, ?, ?)",
+            [(f"note {num}", "body", 1, "2020-01-01 00:00:00") for num in range(1, 7)],
+        )
+        db.execute("INSERT INTO favorite SELECT 1, id FROM post WHERE title LIKE 'note %'")
+        db.commit()
+
+    home = client.get("/").get_data(as_text=True)
+    assert home.count('<article class="post">') == 5
+    assert "<h1>note 6</h1>" in home
+    assert 'href="/?page=2">下一页' in home
+    second = client.get("/?page=2").get_data(as_text=True)
+    assert second.count('<article class="post">') == 2
+    assert "<h1>note 1</h1>" in second
+    assert "<h1>note 6</h1>" not in second
+    assert client.get("/?page=bogus").get_data(as_text=True) == home
+
+    auth.login()
+    first = client.get("/?view=favorites&q=note").get_data(as_text=True)
+    assert "找到 6 篇文章" in first
+    assert 'href="/?view=favorites&amp;q=note&amp;page=2">下一页' in first
+    filtered = client.get("/?view=favorites&q=note&page=2").get_data(as_text=True)
+    assert "找到 6 篇文章" in filtered
+    assert '<input type="hidden" name="page" value="2">' in filtered
+    assert "<h1>note 1</h1>" in filtered
+    assert "<h1>test title</h1>" not in filtered
+
+    removed = client.post(
+        "/2/favorite",
+        data={"action": "remove", "view": "favorites", "q": "note", "page": "2"},
+        follow_redirects=True,
+    )
+    assert removed.history[0].headers["Location"] == "/?view=favorites&q=note&page=2"
+    assert removed.request.args.to_dict() == {"view": "favorites", "q": "note"}
+    assert "找到 5 篇文章" in removed.get_data(as_text=True)
+    assert removed.data.count(b'<article class="post">') == 5
+
+
+def test_favorites_for_current_user(client, auth, app):
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "INSERT INTO post (title, body, author_id) VALUES (?, ?, ?)",
+            ("second post", "another body", 2),
+        )
+        db.commit()
+
+    assert client.get("/?view=favorites").headers["Location"] == "/auth/login"
+    auth.login()
+    home = client.get("/").get_data(as_text=True)
+    assert 'href="/?view=favorites">我的收藏</a>' in home
+    assert home.count('aria-pressed="false"') == 2
+    assert "还没有收藏文章。" in client.get("/?view=favorites").get_data(as_text=True)
+
+    for post_id in (1, 2, 2):
+        assert client.post(f"/{post_id}/favorite", data={"action": "add"}).status_code == 302
+
+    home = client.get("/").get_data(as_text=True)
+    assert home.count('aria-pressed="true"') == 2
+    assert home.count("★") == 2
+    assert "已收藏此篇文章。" not in home
+    favorites = client.get("/?view=favorites").get_data(as_text=True)
+    assert "<h1>test title</h1>" in favorites
+    assert "<h1>second post</h1>" in favorites
+
+    search = client.get("/?view=favorites&q=second").get_data(as_text=True)
+    assert "<h1>test title</h1>" not in search
+    assert "<h1>second post</h1>" in search
+
+    response = client.post(
+        "/2/favorite", data={"action": "remove", "view": "favorites", "q": "second"}
+    )
+    assert response.headers["Location"] == "/?view=favorites&q=second"
+    favorites = client.get("/?view=favorites").get_data(as_text=True)
+    assert "<h1>test title</h1>" in favorites
+    assert "<h1>second post</h1>" not in favorites
+
+    with client.session_transaction() as session:
+        session["user_id"] = 2
+    assert "还没有收藏文章。" in client.get("/?view=favorites").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("path", ("/create", "/1/update", "/1/delete", "/1/favorite"))
 def test_login_required(client, path):
     response = client.post(path)
     assert response.headers["Location"] == "/auth/login"
@@ -91,6 +176,7 @@ def test_blank_body_is_rejected(client, auth, path):
 
 def test_delete(client, auth, app):
     auth.login()
+    client.post("/1/favorite", data={"action": "add"})
     response = client.post("/1/delete")
     assert response.headers["Location"] == "/"
 
@@ -98,3 +184,4 @@ def test_delete(client, auth, app):
         db = get_db()
         post = db.execute("SELECT * FROM post WHERE id = 1").fetchone()
         assert post is None
+        assert db.execute("SELECT * FROM favorite WHERE post_id = 1").fetchone() is None
